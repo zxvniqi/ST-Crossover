@@ -2,10 +2,10 @@
 // Entry point: QR-bar button, settings drawer and /crossover command.
 
 import { ctx, log, setDebug, EXT_NAME } from './util.js';
-import { getSettings, getDraft, save } from './settings.js';
+import { getSettings, save } from './settings.js';
 import { h, icon } from './dom.js';
 import { openPrompt, openSettings } from './ui.js';
-import { runCrossover } from './runner.js';
+import { runCrossover, activeConfig } from './runner.js';
 import { clearCache } from './sources.js';
 import { highlightChat, watchChat } from './chat-insert.js';
 import { registerTagHook } from './highlight.js';
@@ -69,7 +69,7 @@ function registerCommand() {
         helpString: '<div>지금 고른 채팅(또는 저장된 세트)으로 크로스오버를 생성해 열린 채팅에 숨김 메시지로 넣고 본문을 반환합니다. 인자 없이 쓰면 입력창을 엽니다.</div>'
             + '<div>예: <code>/crossover 두 사람이 같은 카페에서 마주친다</code>, <code>/crossover set="세트 2" 비 오는 날</code></div>',
         namedArgumentList: [
-            SlashCommandNamedArgument.fromProps({ name: 'set', description: '저장된 세트 이름 (생략하면 지금 고른 채팅)', typeList: [ARGUMENT_TYPE.STRING] }),
+            SlashCommandNamedArgument.fromProps({ name: 'set', description: '저장된 세트 이름 (생략하면 지금 고른 구성)', typeList: [ARGUMENT_TYPE.STRING] }),
         ],
         unnamedArgumentList: [
             SlashCommandArgument.fromProps({ description: '주제', typeList: [ARGUMENT_TYPE.STRING] }),
@@ -80,12 +80,9 @@ function registerCommand() {
                 openPrompt();
                 return '';
             }
-            const config = args.set ? getSettings().sets.find(s => s.name === String(args.set)) : getDraft();
-            if (!config) {
-                toastr.error(`세트를 찾을 수 없어요: ${args.set}`);
-                return '';
-            }
             try {
+                const config = args.set ? getSettings().sets.find(s => s.name === String(args.set)) : activeConfig();
+                if (!config) throw new Error(`세트를 찾을 수 없어요: ${args.set}`);
                 const result = await runCrossover(config, topic);
                 if (!result) return '';
                 toastr.success('채팅에 숨김 메시지로 넣었어요.');

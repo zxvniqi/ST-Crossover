@@ -8,9 +8,10 @@ import { clearCache, worldDisplayName, worldAvatar, listChats, openChatSource } 
 import { listPersonas } from './persona.js';
 import { collectWorld } from './prompt.js';
 import { worldColor, hexToRgba } from './highlight.js';
-import { runCrossover, prepare, isRunning } from './runner.js';
+import { runCrossover, prepare, isRunning, activeConfig } from './runner.js';
+import { FORMATS } from './formats.js';
 import { openModal, button, askText, confirmBox } from './modal.js';
-import { pickSource, pickChat } from './pickers.js';
+import { pickSource, pickChat, pickRecent } from './pickers.js';
 
 /* ---------- world (chat) card ---------- */
 
@@ -127,14 +128,7 @@ function worldCard(world, index, onRemove, onChange) {
         card.replaceChildren(...[
             h('div.rf-world-head', {},
                 swatch,
-                h('span.rf-world-num', {}, `채팅 ${index + 1}`),
-                h('input.rf-input.rf-alias', {
-                    type: 'text',
-                    value: world.label,
-                    placeholder: '별칭 (선택)',
-                    title: '같은 캐릭터를 여러 번 쓸 때 AI가 구분하는 이름이에요. 본문에는 나오지 않아요.',
-                    oninput: e => { world.label = e.target.value; save(); },
-                }),
+                h('span.rf-world-num.rf-grow', {}, `채팅 ${index + 1}`),
                 h('button.rf-icon', { type: 'button', title: '이 채팅 빼기', onclick: onRemove }, icon('xmark'))),
             who,
             h('div.rf-row.rf-wrap', {},
@@ -142,7 +136,13 @@ function worldCard(world, index, onRemove, onChange) {
                 button('지금 열린 채팅', { iconName: 'location-crosshairs', onclick: useOpenChat, title: '지금 보고 있는 채팅을 이 칸에 넣어요' })),
             world.file ? appear : null,
             world.file ? h('details.rf-details', {},
-                h('summary', {}, '페르소나 · 요약'),
+                h('summary', {}, '별칭 · 페르소나 · 요약'),
+                field('별칭', h('input.rf-input', {
+                    type: 'text',
+                    value: world.label,
+                    title: '같은 캐릭터를 여러 번 쓸 때 AI가 구분하는 이름이에요. 본문에는 나오지 않아요.',
+                    oninput: e => { world.label = e.target.value; save(); },
+                })),
                 field('페르소나', personaPicker),
                 field('요약', summarySelect)) : null,
             world.file ? info : null,
@@ -170,7 +170,7 @@ export function openSettings() {
         estimateTimer = setTimeout(async () => {
             const seq = ++estimateSeq;
             try {
-                const built = await prepare(getDraft(), getSettings().lastTopic || '');
+                const built = await prepare(activeConfig(), getSettings().lastTopic || '');
                 const count = text => ctx().getTokenCountAsync(text || '');
                 const { prompt, systemPrompt } = built.request;
                 const full = Array.isArray(prompt) ? prompt.map(m => m.content).join('\n') : `${systemPrompt}\n${prompt}`;
@@ -178,7 +178,7 @@ export function openSettings() {
                 if (seq !== estimateSeq) return;
                 const part = (iconName, title, n) => h('span', { title }, icon(iconName), ` ${n.toLocaleString()}`);
                 tokenLine.replaceChildren(
-                    h('b', { title: '보낼 프롬프트 전체 예상 토큰' }, `≈ ${total.toLocaleString()} 토큰`),
+                    h('b.rf-link', { title: '보낼 프롬프트 보기', onclick: preview }, `≈ ${total.toLocaleString()} 토큰`),
                     part('id-card', '프로필·세계 설정', profile),
                     part('comments', '최근 대화', chat),
                     part('scroll', '요약', summary),
@@ -231,15 +231,6 @@ export function openSettings() {
         }
         fillSets();
     }
-    async function onRename() {
-        const active = settings.sets.find(s => s.id === settings.activeSetId);
-        if (!active) return toastr.info('이름을 바꿀 세트를 먼저 불러오세요.');
-        const name = await askText('세트 이름 바꾸기', active.name);
-        if (!name) return;
-        active.name = name;
-        save();
-        fillSets();
-    }
     async function onDelete() {
         const active = settings.sets.find(s => s.id === settings.activeSetId);
         if (!active) return toastr.info('지울 세트를 먼저 불러오세요.');
@@ -251,7 +242,7 @@ export function openSettings() {
     async function preview() {
         try {
             status.textContent = '불러오는 중…';
-            const built = await prepare(getDraft(), getSettings().lastTopic || '');
+            const built = await prepare(activeConfig(), getSettings().lastTopic || '');
             const { prompt, systemPrompt } = built.request;
             const full = Array.isArray(prompt)
                 ? prompt.map(m => `[${m.role.toUpperCase()}]\n${m.content}`).join('\n\n')
@@ -292,24 +283,24 @@ export function openSettings() {
         width: '760px',
         themeButton: true,
         body: h('div.rf-stack', {},
-            h('div.rf-row', {},
+            h('details.rf-details.rf-custom', { open: settings.source === 'set' },
+                h('summary', {}, '직접 구성'),
+                h('div.rf-row', {},
                 setSelect,
                 button('저장', { primary: true, iconName: 'floppy-disk', onclick: onSave, title: '지금 구성을 이 세트에 저장 (새 세트면 이름을 정해요)' }),
-                h('button.rf-icon', { type: 'button', title: '세트 이름 바꾸기', onclick: onRename }, icon('pen')),
                 h('button.rf-icon', { type: 'button', title: '세트 삭제', onclick: onDelete }, icon('trash-can'))),
-            worldsBox,
-            addBtn,
+                worldsBox,
+                addBtn),
             storyRow,
             tokenLine,
             status),
         actions: [
             button('새로고침', { iconName: 'rotate', title: '채팅을 다시 읽어와요', onclick: () => { clearCache(); renderWorlds(); } }),
-            button('미리보기', { iconName: 'eye', title: '모델에게 보낼 내용을 확인해요', onclick: preview }),
         ],
     }).done;
 }
 
-/* ---------- topic prompt: ST's own input popup + two corner buttons ---------- */
+/* ---------- topic prompt: ST's own input popup + who meets, format chips, corner buttons ---------- */
 
 /** "대전쟁AU(봇) × 루시안(봇·유저)" — alias, else the bot name, plus who appears. */
 function draftSummary() {
@@ -320,20 +311,58 @@ function draftSummary() {
     }).join(' × ');
 }
 
+/** One line saying who meets with the current choice. */
+function chosenText() {
+    const settings = getSettings();
+    if (settings.source === 'set') return draftSummary() || '직접 구성 (비어 있음)';
+    const open = openChatSource();
+    const partner = settings.partner;
+    const name = w => `${worldDisplayName(w)} · ${w.file}`;
+    return `${open ? worldDisplayName(open) : '열린 채팅 없음'} × ${partner ? name(partner) : '채팅 고르기'}`;
+}
+
+/**
+ * Choose who the open chat meets: a recent chat, a saved set, or the hand-built configuration.
+ * @returns {Promise<boolean>} false when the user backed out
+ */
+async function choosePartner() {
+    const settings = getSettings();
+    const picked = await pickRecent({ open: openChatSource(), sets: settings.sets.filter(s => s.worlds.filter(w => w.file).length >= 2) });
+    if (!picked) return false;
+    if (picked.type === 'chat') {
+        settings.source = 'quick';
+        settings.partner = picked.source;
+    } else {
+        if (picked.type === 'set') loadSet(picked.id);
+        settings.source = 'set';
+    }
+    save();
+    return true;
+}
+
 export async function openPrompt() {
     if (isRunning()) return toastr.info('이미 쓰는 중이에요.', EXT_NAME);
     const settings = getSettings();
+    // First use: nothing chosen yet, so start from the recent chat list.
+    if (settings.source !== 'set' && !settings.partner && !await choosePartner()) return;
+
     const { Popup, POPUP_TYPE } = ctx();
     const popup = new Popup('어떤 크로스오버를 볼까요?', POPUP_TYPE.INPUT, settings.lastTopic || '', { rows: 5, okButton: 'Ok', cancelButton: '취소' });
 
-    // Which chats will meet, right under the text box; refreshed after the chat picker closes.
-    const chosen = h('div.rf-popup-chosen');
-    const showChosen = () => {
-        const s = draftSummary();
-        chosen.textContent = s ? `채팅: ${s}` : '⚙ 를 눌러 크로스오버할 채팅을 골라 주세요';
-    };
+    // Who meets, right under the text box; tap to change.
+    const chosen = h('div.rf-popup-chosen', { title: '함께 쓸 채팅 바꾸기', onclick: async () => { await choosePartner(); showChosen(); } });
+    const showChosen = () => chosen.replaceChildren(icon('right-left'), ` ${chosenText()}`);
     showChosen();
-    popup.mainInput.after(chosen);
+
+    const formats = h('div.rf-popup-formats', {}, ...FORMATS.map(f => h('div', {
+        className: `menu_button${f.id === settings.format ? ' rf-on' : ''}`,
+        onclick: e => {
+            settings.format = f.id;
+            save();
+            formats.querySelectorAll('.menu_button').forEach(b => b.classList.toggle('rf-on', b === e.currentTarget));
+        },
+    }, icon(f.icon), ` ${f.label}`)));
+    popup.mainInput.after(chosen, formats);
 
     const tools = h('div.rf-popup-tools', {},
         h('div.menu_button.menu_button_icon.fa-solid.fa-eraser', {
@@ -341,7 +370,7 @@ export async function openPrompt() {
             onclick: () => { popup.mainInput.value = ''; popup.mainInput.focus(); },
         }),
         h('div.menu_button.menu_button_icon.fa-solid.fa-gear', {
-            title: '크로스오버할 채팅 고르기',
+            title: '세부 설정',
             onclick: async () => { await openSettings(); showChosen(); popup.mainInput.focus(); },
         }));
     popup.dlg.append(tools);
@@ -353,7 +382,7 @@ export async function openPrompt() {
 
     // Progress is shown the ST way: the Send button turns into Stop while writing (see runner.js).
     try {
-        const done = await runCrossover(getDraft(), result);
+        const done = await runCrossover(activeConfig(), result);
         if (done?.failed.length) toastr.warning(`건너뛴 채팅: ${done.failed.map(f => f.label).join(', ')}`);
     } catch (err) {
         log.error('generation failed', err);

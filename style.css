@@ -144,6 +144,11 @@ textarea.rf-input { resize: vertical; }
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 
+.rf-chat-row { flex-direction: row; align-items: center; gap: 12px; }
+.rf-chat-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.rf-chips { flex-wrap: wrap; }
+.rf-chips .rf-chip { color: var(--rf-text); background: var(--rf-panel); }
+
 /* chat (world) cards in the settings window */
 .rf-worlds { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
 .rf-world {
@@ -153,7 +158,10 @@ textarea.rf-input { resize: vertical; }
 }
 .rf-world-head { display: flex; align-items: center; gap: 6px; }
 .rf-world-num { font-weight: 650; white-space: nowrap; }
-.rf-alias { flex: 1; min-width: 0; padding: 5px 8px; font-size: 13px; }
+.rf-grow { flex: 1; }
+.rf-custom[open] { gap: 12px; }
+.rf-custom > summary { font-weight: 600; color: var(--rf-text); }
+.rf-link { cursor: pointer; text-decoration: underline dotted; }
 .rf-who {
     display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; text-align: left;
     font: inherit; cursor: pointer; color: var(--rf-text); background: var(--rf-bg); border: 1px solid var(--rf-line); border-radius: 10px;
@@ -194,7 +202,10 @@ textarea.rf-input { resize: vertical; }
 /* corner buttons added to ST's own input popup (they follow the ST theme on purpose) */
 dialog.popup .rf-popup-tools { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; z-index: 1; }
 dialog.popup .rf-popup-tools .menu_button { margin: 0; }
-dialog.popup .rf-popup-chosen { margin-top: 6px; font-size: 0.85em; opacity: 0.7; text-align: left; }
+dialog.popup .rf-popup-chosen { margin-top: 6px; font-size: 0.85em; opacity: 0.75; text-align: left; cursor: pointer; }
+dialog.popup .rf-popup-formats { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+dialog.popup .rf-popup-formats .menu_button { margin: 0; width: auto; padding: 3px 10px; font-size: 0.85em; white-space: nowrap; opacity: 0.6; }
+dialog.popup .rf-popup-formats .menu_button.rf-on { opacity: 1; outline: 1px solid currentColor; }
 
 .rf-tokens { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 12.5px; color: var(--rf-muted); min-height: 1.3em; }
 .rf-tokens b { color: var(--rf-text); }

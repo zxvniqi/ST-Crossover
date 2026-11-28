@@ -212,19 +212,20 @@ function sharedBlock(worlds) {
 }
 
 /**
- * Crossover-specific text only. Language, length and style come from the user's preset (preset.js).
+ * Crossover-specific text only. Language and style come from the user's preset (preset.js); genre comes from the topic.
+ * @param {object} format one of FORMATS (formats.js)
  * @returns {{ parts: { system: string, material: string, request: string }, worlds: object[], failed: object[],
  *   sizes: { profile: string, chat: string, summary: string } }} sizes = the text behind each token estimate
  */
-export function buildPrompt(collected, topic, story) {
+export function buildPrompt(collected, topic, story, format) {
     const worlds = collected.filter(w => w.ok);
     const failed = collected.filter(w => !w.ok);
     const sameNames = assignAliases(worlds);
     const n = worlds.length;
 
     const system = [
-        '[Crossover side story] Temporarily pause the ongoing RP and write a self-contained crossover side story.',
-        `The characters below come from ${n} separate stories ("worlds"). In this side story their worlds collide and they meet.`,
+        '[Crossover side piece] Temporarily pause the ongoing RP and write a self-contained crossover piece.',
+        `The characters below come from ${n} separate stories ("worlds"). In this piece their worlds come together and they meet.`,
         'Keep every character true to their own world: personality, speech style, relationships and what they know.',
         'Characters only know what happened in their own world unless the story shows them learning it.',
         'The user\'s characters are written as full characters in the story, consistent with their logs.',
@@ -232,7 +233,7 @@ export function buildPrompt(collected, topic, story) {
             ? 'Only the people listed under "Appearing in this story" take part. People listed as not appearing stay in their own world: '
               + 'they may be remembered or mentioned, but never appear, speak or act. The summaries and chat logs are background for the appearing people.'
             : '',
-        'This is a side story. Do not continue or change any world\'s canon, and do not resolve its open plotlines.',
+        'This is non-canon. Do not continue or change any world\'s canon, and do not resolve its open plotlines.',
         'Headings below are labels for you, possibly in another language. In the prose, write every name the way it is naturally written in the language you write in.',
     ].filter(Boolean).join('\n');
 
@@ -240,49 +241,35 @@ export function buildPrompt(collected, topic, story) {
         '',
         `Telling the versions apart (${sameNames.map(s => `"${s}"`).join(', ')} exist in more than one world):`,
         '- Each version is a different person with their own history, relationships and memories. Never merge them.',
-        '- The reader must always know which version is acting or speaking from the prose alone. Do not rely on the name tags or on colour.',
+        '- The reader must always know which version is acting or speaking from the text alone. Do not rely on the name tags or on colour.',
         '- Early on, give each version a natural handle that fits the scene: a visible difference, a title, or a nickname the characters themselves start using, and keep using it. '
             + 'When both versions are present, never leave a bare shared name ambiguous.',
         '- Never write world names, labels or numbers in brackets next to a name.',
-        '- Make their differences the fun: they compare notes, argue, envy or dislike what the other one has or has become.',
+        '- Let what differs between the versions matter to what happens.',
     ] : [];
 
     const request = [
-        '=== STORY REQUEST ===',
-        `What the user wants to see: ${topic.trim() || 'Surprise the reader with a fun, natural reason for these worlds to meet.'}`,
+        '=== REQUEST ===',
+        `What the user wants to see: ${topic.trim() || 'A natural reason for these worlds to meet, in the tone of their own stories.'}`,
         '',
-        'Make it fun:',
-        '- The request above is the engine. Build every episode around a concrete situation that grows out of it, not around introducing people.',
-        '- The cast is a pool, not a checklist. Use whoever makes a scene work; anyone else can be absent, a brief cameo, or only mentioned. '
-            + 'Never give each character a turn, and never build the episodes around one featured character after another.',
-        '- Play the worlds against each other: clashing habits and common sense, different relationships with the same person, secrets one side knows, '
-            + 'jealousy, rivalry, misunderstandings, unlikely alliances, gossip, people ganging up.',
-        '- Let people from different worlds actually deal with each other inside a scene: talk over each other, take sides, scheme, tease, bargain. '
-            + 'Avoid scenes where each world just reacts in turn.',
-        '- Keep running gags and consequences alive across episodes, escalate, and end each episode on a punchline, a turn or a small cliffhanger.',
+        'Direction:',
+        '- Genre, tone, mood and rating come from the request above. Where it leaves them open, follow the tone of the source stories. Do not steer toward comedy, romance, drama or any other genre on your own.',
+        '- Build on concrete situations that grow out of the request, not on introducing people one by one.',
+        '- The cast is a pool, not a checklist. Use whoever the situation calls for; anyone else can be absent, a brief cameo, or only mentioned. '
+            + 'Never give each character a turn, and never feature one character after another.',
+        '- Let people from different worlds actually deal with each other, and let the differences between the worlds matter. Avoid having each world just react in turn.',
         ...twins,
         '',
-        'Structure:',
-        story.episodesMin === story.episodesMax
-            ? `- Write the story as narrative prose, structured into ${story.episodesMin} episodes.`
-            : `- Write the story as narrative prose, structured into ${story.episodesMin} to ${story.episodesMax} episodes.`,
-        `- Each episode must be at least ${story.wordsPerEpisode} words and consist of multiple paragraphs.`,
-        '- The first episode shows how the worlds collide. Do not spend it on explanations; drop the people straight into trouble.',
-        '- Later episodes may jump hours, days or longer, and should differ in place, mood and what is at stake.',
-        '- Something must happen and change in every episode through actions, decisions, dialogue, complications and consequences.',
-        '',
         'Format:',
-        '- Begin with an original overall title in exactly this format: # Story Title',
-        '- Begin every episode exactly in this format: ###[ Episode 01 / Thematic Title💛 ] (change the number, the thematic title and the fitting emoji for each episode).',
-        '- Separate every episode with a horizontal rule (---).',
+        ...format.lines(story),
         '- Do not use 「」 brackets.',
-        '- Output only the story. No explanations, notes, summaries, content warnings or code blocks.',
+        '- Output only the piece itself. No explanations, notes, summaries, content warnings or code blocks.',
         '',
         'Name tags (required; they are turned into a colour mark for the reader):',
         `- Wrap EVERY occurrence of a person's name in <wN></wN>, where N (1 to ${n}) is the number of the world that person comes from.`,
-        '- This includes names inside dialogue, short forms and nicknames, and possessive or particle forms (tag only the name part).',
+        '- This includes names inside dialogue, speaker labels, short forms and nicknames, and possessive or particle forms (tag only the name part).',
         '- When two versions of the same person are present, each occurrence gets the number of the version it refers to.',
-        '- Tag people only. Never tag places, organisations, titles, species, items or other words, and never tag inside the story title or episode headings.',
+        '- Tag people only. Never tag places, organisations, titles, species, items or other words, and never tag inside the title or headings.',
         '- Example: <w1>Alice</w1> handed the key to <w2>Alice</w2>. "Thanks, <w1>Al</w1>," said <w2>Alice</w2>.',
     ].join('\n');
 

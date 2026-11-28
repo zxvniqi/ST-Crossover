@@ -18,6 +18,9 @@ const defaultSettings = Object.freeze({
     activeSetId: '', // the saved set the draft was loaded from ('' = unsaved)
     lastTopic: '',
     uiTheme: 'auto', // settings window: 'auto' | 'light' | 'dark'
+    source: 'quick', // 'quick' = open chat × partner, 'set' = the configuration from the settings window
+    partner: null,   // quick mode: { kind, avatar, groupId, file } of the other chat
+    format: 'story', // id from formats.js
     story: { episodesMin: 6, episodesMax: 8, wordsPerEpisode: 400 }, // same defaults as the AU list QR
 });
 

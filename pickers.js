@@ -2,8 +2,8 @@
 
 import { h, icon } from './dom.js';
 import { cleanText, formatDate, log } from './util.js';
-import { listCharacters, listGroups, listChats, avatarUrl } from './sources.js';
-import { openModal } from './modal.js';
+import { listCharacters, listGroups, listChats, listRecentChats, avatarUrl } from './sources.js';
+import { openModal, button } from './modal.js';
 
 function avatarImg(src) {
     return h('div.rf-avatar', {}, src ? h('img', { src, loading: 'lazy', alt: '', onerror: e => e.target.remove() }) : icon('user'));
@@ -70,6 +70,57 @@ export function pickChat(world) {
         h('div.rf-muted', {}, [c.count && `메시지 ${c.count}개`, c.size].filter(Boolean).join(' · ')))));
     }).catch(err => {
         log.error('chat list failed', err);
+        list.replaceChildren(h('div.rf-empty.rf-warn', {}, '채팅 목록을 불러오지 못했어요'));
+    });
+    return m.done;
+}
+
+/**
+ * Quick pick of the other chat: recent chats of every bot in one list (the open chat left out),
+ * with saved sets and the hand-built configuration as chips on top.
+ * @param {{ open: object|null, sets: {id: string, name: string}[] }} opts
+ * @returns {Promise<{ type: 'chat', source: object } | { type: 'set', id: string } | { type: 'custom' } | null>}
+ */
+export function pickRecent({ open, sets }) {
+    const list = h('div.rf-chat-list', {}, h('div.rf-empty', {}, '불러오는 중…'));
+    const same = c => open && c.kind === open.kind && c.avatar === open.avatar && c.groupId === open.groupId && c.file === open.file;
+
+    async function browse() {
+        const picked = await pickSource('char');
+        if (!picked) return;
+        const world = picked.kind === 'group' ? { kind: 'group', groupId: picked.id, avatar: '' } : { kind: 'char', avatar: picked.id, groupId: '' };
+        const file = await pickChat({ ...world, file: '' });
+        if (file) m.close({ type: 'chat', source: { ...world, file } });
+    }
+
+    const chips = h('div.rf-row.rf-chips', {},
+        ...sets.map(s => h('button.rf-chip', { type: 'button', title: '저장한 세트 쓰기', onclick: () => m.close({ type: 'set', id: s.id }) }, icon('layer-group'), s.name)),
+        h('button.rf-chip', { type: 'button', title: '설정에서 직접 짠 구성 쓰기', onclick: () => m.close({ type: 'custom' }) }, icon('sliders'), '직접 구성'));
+
+    const m = openModal({
+        title: '함께 쓸 채팅',
+        width: '640px',
+        themeButton: true,
+        body: h('div.rf-stack', {}, chips, list),
+        actions: [button('다른 봇에서 찾기', { iconName: 'magnifying-glass', onclick: browse })],
+    });
+
+    listRecentChats().then(chats => {
+        const shown = chats.filter(c => !same(c));
+        list.replaceChildren(...(shown.length ? shown.map(c => h('button.rf-chat.rf-chat-row', {
+            type: 'button',
+            onclick: () => m.close({ type: 'chat', source: { kind: c.kind, avatar: c.avatar, groupId: c.groupId, file: c.file } }),
+        },
+        avatarImg(c.src),
+        h('div.rf-chat-body', {},
+            h('div.rf-chat-top', {},
+                h('span.rf-chat-name', {}, c.name),
+                h('span.rf-muted', {}, c.last ? formatDate(c.last) : '')),
+            h('div.rf-muted.rf-ellipsis', {}, c.file),
+            c.preview ? h('div.rf-chat-preview', {}, cleanText(c.preview)) : null)))
+            : [h('div.rf-empty', {}, '최근 채팅이 없어요')]));
+    }).catch(err => {
+        log.error('recent chats failed', err);
         list.replaceChildren(h('div.rf-empty.rf-warn', {}, '채팅 목록을 불러오지 못했어요'));
     });
     return m.done;

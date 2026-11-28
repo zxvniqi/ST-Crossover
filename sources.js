@@ -203,6 +203,25 @@ export async function getLoreEntries(char) {
     };
 }
 
+/**
+ * Most recently used chats across all characters and groups, newest first.
+ * @returns {Promise<{ kind: string, avatar: string, groupId: string, file: string, name: string, src: string, last: string, count: number, preview: string }[]>}
+ */
+export async function listRecentChats(max = 40) {
+    const data = await postJson('/api/chats/recent', { max });
+    if (!Array.isArray(data)) return [];
+    return data.map(x => {
+        const file = stripExt(x.file_name || x.file_id);
+        if (x.group) {
+            const group = findGroup(x.group);
+            return group ? { kind: 'group', avatar: '', groupId: String(x.group), file, name: group.name, src: groupAvatar(group) } : null;
+        }
+        const found = x.avatar ? findCharacter(x.avatar) : null;
+        return found ? { kind: 'char', avatar: x.avatar, groupId: '', file, name: found.char.name, src: avatarUrl(x.avatar) } : null;
+    }).map((item, i) => item && { ...item, last: data[i].last_mes || '', count: Number(data[i].chat_items) || 0, preview: typeof data[i].mes === 'string' ? data[i].mes : '' })
+        .filter(Boolean);
+}
+
 /** The chat open right now as a world source, or null when no chat is open. */
 export function openChatSource() {
     const c = ctx();
