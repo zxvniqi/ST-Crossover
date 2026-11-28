@@ -139,6 +139,7 @@ textarea.rf-input { resize: vertical; }
 .rf-chat.rf-on { border-color: var(--rf-accent); box-shadow: 0 0 0 2px var(--rf-accent-soft); }
 .rf-chat-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .rf-chat-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rf-chat-top .rf-muted { flex-shrink: 0; white-space: nowrap; }
 .rf-chat-preview {
     font-size: 13px; color: var(--rf-muted);
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
