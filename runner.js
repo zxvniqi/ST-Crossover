@@ -1,9 +1,9 @@
 // Generation pipeline shared by the popup and the slash command.
 
 import { ctx, log } from './util.js';
-import { collectWorld, buildPrompt, NAME_MAP_MARKER } from './prompt.js';
+import { collectWorld, buildPrompt } from './prompt.js';
 import { assemble } from './preset.js';
-import { parseEpisode } from './highlight.js';
+import { parseEpisode, canKeepTags } from './highlight.js';
 import { MAX_WORLDS, getStory } from './settings.js';
 import { assertChatOpen, insertIntoChat } from './chat-insert.js';
 
@@ -53,7 +53,7 @@ export async function prepare(set, topic) {
     }
     const assembled = assemble(built.parts);
     const request = assembled.messages ? { prompt: assembled.messages } : assembled;
-    return { request, worlds: built.worlds, failed: built.failed };
+    return { request, worlds: built.worlds, failed: built.failed, sizes: built.sizes };
 }
 
 /**
@@ -77,10 +77,8 @@ export async function runCrossover(set, topic, onStatus = () => {}) {
         onStatus('에피소드 쓰는 중…');
         const raw = String(await ctx().generateRaw(built.request) ?? '');
         if (cancelled) return null;
-        const { text, hl } = parseEpisode(raw, built.worlds, NAME_MAP_MARKER);
+        const { text, hl } = parseEpisode(raw, built.worlds, canKeepTags());
         if (!text) throw new Error('모델이 빈 응답을 보냈어요. API 연결과 응답 길이 설정을 확인해 주세요.');
-        log.debug('highlight names', hl.names);
-
         await insertIntoChat({ text, topic, hl });
         return { text, failed: built.failed };
     } finally {

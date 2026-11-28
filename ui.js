@@ -18,7 +18,7 @@ function field(label, control) {
     return h('div.rf-field', {}, h('div.rf-label', {}, label), control);
 }
 
-function worldCard(world, index, onRemove) {
+function worldCard(world, index, onRemove, onChange) {
     const card = h('div.rf-world');
 
     const render = () => {
@@ -95,7 +95,7 @@ function worldCard(world, index, onRemove) {
 
         let inspectSeq = 0;
         async function inspect() {
-            if (!world.file) return;
+            if (!world.file) return onChange();
             info.textContent = '확인 중…';
             info.classList.remove('rf-warn');
             const seq = ++inspectSeq;
@@ -104,13 +104,14 @@ function worldCard(world, index, onRemove) {
             if (!r.ok) {
                 info.textContent = `⚠ ${r.error}`;
                 info.classList.add('rf-warn');
-                return;
+                return onChange();
             }
             const opts = [['auto', '자동'], ['none', '사용 안 함'], ...r.candidates.map(c => [c.id, `${c.label} · ${c.size.toLocaleString()}자`])];
             summarySelect.replaceChildren(...opts.map(([v, l]) => h('option', { value: v, selected: v === world.summary }, l)));
             info.replaceChildren(
                 h('span', {}, `페르소나 ${r.persona.name}`),
                 h('span', {}, r.summary ? `요약 ${r.summary.label}` : '요약 없음'));
+            onChange();
         }
 
         const paint = color => card.style.setProperty('--rf-world', hexToRgba(color, 0.8));
@@ -159,6 +160,34 @@ export function openSettings() {
     const settings = getSettings();
     const worldsBox = h('div.rf-worlds');
     const status = h('div.rf-status');
+    const tokenLine = h('div.rf-tokens');
+
+    // Estimated prompt size, refreshed (debounced) whenever a chat card finishes loading or changes.
+    let estimateTimer = 0;
+    let estimateSeq = 0;
+    function estimate() {
+        clearTimeout(estimateTimer);
+        estimateTimer = setTimeout(async () => {
+            const seq = ++estimateSeq;
+            try {
+                const built = await prepare(getDraft(), getSettings().lastTopic || '');
+                const count = text => ctx().getTokenCountAsync(text || '');
+                const { prompt, systemPrompt } = built.request;
+                const full = Array.isArray(prompt) ? prompt.map(m => m.content).join('\n') : `${systemPrompt}\n${prompt}`;
+                const [total, profile, chat, summary] = await Promise.all([count(full), count(built.sizes.profile), count(built.sizes.chat), count(built.sizes.summary)]);
+                if (seq !== estimateSeq) return;
+                const part = (iconName, title, n) => h('span', { title }, icon(iconName), ` ${n.toLocaleString()}`);
+                tokenLine.replaceChildren(
+                    h('b', { title: '보낼 프롬프트 전체 예상 토큰' }, `≈ ${total.toLocaleString()} 토큰`),
+                    part('id-card', '프로필·세계 설정', profile),
+                    part('comments', '최근 대화', chat),
+                    part('scroll', '요약', summary),
+                    part('sliders', '프리셋·지시문', Math.max(0, total - profile - chat - summary)));
+            } catch {
+                if (seq === estimateSeq) tokenLine.replaceChildren(); // not enough chats chosen yet
+            }
+        }, 400);
+    }
 
     const setSelect = h('select.rf-input', { onchange: () => {
         if (setSelect.value) loadSet(setSelect.value);
@@ -184,7 +213,7 @@ export function openSettings() {
             draft.worlds.splice(i, 1);
             save();
             renderWorlds();
-        })));
+        }, estimate)));
         addBtn.hidden = draft.worlds.length >= MAX_WORLDS;
         fillSets();
     }
@@ -271,6 +300,7 @@ export function openSettings() {
             worldsBox,
             addBtn,
             storyRow,
+            tokenLine,
             status),
         actions: [
             button('새로고침', { iconName: 'rotate', title: '채팅을 다시 읽어와요', onclick: () => { clearCache(); renderWorlds(); } }),

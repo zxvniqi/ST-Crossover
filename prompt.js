@@ -1,15 +1,12 @@
 // Builds the crossover prompt. Everything the model reads here is English.
 
-import { ctx, cleanText, clipHead, clipTail, fillNames } from './util.js';
+import { cleanText, clipHead, clipTail, fillNames } from './util.js';
 import { loadChat, worldCharacters, worldDisplayName } from './sources.js';
 import { resolvePersona } from './persona.js';
 import { findSummaries, pickSummary } from './summaries.js';
 import { collectLore } from './lore.js';
 import { worldColor } from './highlight.js';
 import { worldInclude } from './settings.js';
-
-/** The model appends a name map after this line; it is parsed for highlights and removed from the episode. */
-export const NAME_MAP_MARKER = '[[NAMES]]';
 
 // Per-item caps (characters) so one huge card or summary cannot crowd out the others,
 // kept modest because the user's whole preset is sent along. No cap on how many people take part.
@@ -22,18 +19,6 @@ const LIMIT = Object.freeze({
     recentChars: 3500,
     recentMessages: 12,
 });
-
-const LOCALE_LANGUAGE = { ko: 'Korean', ja: 'Japanese', zh: 'Chinese', en: 'English', ru: 'Russian', es: 'Spanish', fr: 'French', de: 'German', it: 'Italian', pt: 'Portuguese', vi: 'Vietnamese', th: 'Thai', id: 'Indonesian' };
-
-/**
- * The language of the ST interface, i.e. what a translator extension most likely translates into.
- * Asking for that spelling too keeps highlights working after translation.
- */
-function readerLanguage() {
-    const { getCurrentLocale } = ctx();
-    const code = String(typeof getCurrentLocale === 'function' ? getCurrentLocale() : navigator.language || '').slice(0, 2).toLowerCase();
-    return LOCALE_LANGUAGE[code] || '';
-}
 
 /** Push markdown headings inside card/summary text below our own section levels. */
 function demote(text) {
@@ -104,7 +89,7 @@ export async function collectWorld(world, index) {
                 card: clipHead(fill(m.content), LIMIT.member),
             })),
         ];
-        const setting = lore.setting.map(s => `#### ${s.name}\n${clipHead(fill(s.content), LIMIT.settingEntry)}`).join('\n\n');
+        const settings = lore.setting.map(s => ({ name: s.name, text: clipHead(fill(s.content), LIMIT.settingEntry) }));
         const personaText = clipHead(fill(persona.description), LIMIT.persona);
         const summaryText = summary ? clipTail(summary.text, LIMIT.summary) : '';
         const recent = recentScenes(chat.messages, LIMIT.recentMessages, LIMIT.recentChars, persona.name);
@@ -117,7 +102,7 @@ export async function collectWorld(world, index) {
             include: worldInclude(world),
             color: worldColor(world, index),
             cast,
-            setting,
+            settings,
             loreCandidates: lore.candidates,
             persona: { name: persona.name, avatar: persona.avatar || '', via: persona.via, description: personaText },
             summary: summary ? { id: summary.id, label: summary.label, text: summaryText } : null,
@@ -131,51 +116,70 @@ export async function collectWorld(world, index) {
 }
 
 /**
- * Same character or persona name in several worlds → give each a world-tagged alias
- * so the model never merges two versions into one person.
+ * Names carried by more than one appearing person (the same character or persona in several worlds).
  */
 function assignAliases(worlds) {
     const count = new Map();
     const bump = name => count.set(name, (count.get(name) || 0) + 1);
     // Only people who actually appear can be confused with each other.
     for (const w of worlds) {
-        if (w.include.bot) w.cast.forEach(c => bump(c.name));
+        if (w.include.bot) w.cast.filter(c => !c.isSetting).forEach(c => bump(c.name));
         if (w.include.user) bump(w.persona.name);
     }
-    const alias = (name, w) => (count.get(name) > 1 ? `${name} (${w.label})` : name);
-    for (const w of worlds) {
-        w.cast.forEach(c => { c.alias = c.isSetting ? c.name : alias(c.name, w); });
-        w.persona.alias = alias(w.persona.name, w);
-    }
-    // Setting cards are not people, so they never count as "the same person in two worlds".
-    for (const w of worlds) w.cast.filter(c => c.isSetting).forEach(c => count.delete(c.name));
     return [...count.entries()].filter(([, n]) => n > 1).map(([name]) => name);
 }
 
-function worldBlock(w, n) {
-    const overview = w.cast.filter(c => c.isSetting && c.card).map(c => `### ${c.name} (story card)\n${demote(c.card)}`);
-    const castLines = w.cast.filter(c => !c.isSetting).map(c => {
-        const head = c.alias === c.name ? `### ${c.name}` : `### ${c.alias} — a version of "${c.name}" that exists only in this world`;
-        return [head, demote(c.card)].filter(Boolean).join('\n');
-    });
-    const personaHead = w.persona.alias === w.persona.name
-        ? `### ${w.persona.name} (the user's character in this world)`
-        : `### ${w.persona.alias} — the user's character in this world (a separate version of "${w.persona.name}")`;
+/**
+ * Every profile-like piece a world would print, as { key, kind, name, text }.
+ * Identical pieces (same bot card, lorebook entry or persona in two chats) share a key,
+ * so they can be printed once instead of once per world.
+ */
+function worldPieces(w) {
+    const pieces = [];
+    for (const c of w.cast) {
+        if (c.isSetting) pieces.push({ kind: 'card', name: c.name, text: c.card });
+        else if (w.include.bot) pieces.push({ kind: 'person', name: c.name, text: c.card });
+    }
+    for (const s of w.settings) pieces.push({ kind: 'setting', name: s.name, text: s.text });
+    if (w.include.user) pieces.push({ kind: 'user', name: w.persona.name, text: w.persona.description });
+    pieces.forEach(p => { p.key = `${p.kind}|${p.name}|${p.text}`; });
+    return pieces;
+}
+
+const PIECE_HEAD = {
+    card: p => `### ${p.name} (story card)`,
+    setting: p => `### ${p.name} (world setting)`,
+    person: p => `### ${p.name}`,
+    user: p => `### ${p.name} (the user's character)`,
+};
+
+function printPiece(p) {
+    return [PIECE_HEAD[p.kind](p), demote(p.text)].filter(Boolean).join('\n');
+}
+
+function worldBlock(w, n, sharedKeys) {
+    const pieces = worldPieces(w);
+    const own = pieces.filter(p => !sharedKeys.has(p.key));
+    const background = own.filter(p => p.kind === 'card' || p.kind === 'setting').map(printPiece);
+    // Appearing people: full profile when it is this world's own, a one-line pointer when it is shared.
+    const appearing = pieces.filter(p => p.kind === 'person' || p.kind === 'user').map(p => (sharedKeys.has(p.key)
+        ? `- ${p.name}${p.kind === 'user' ? " (the user's character)" : ''}: this world's own version; base profile under SHARED PROFILES`
+        : printPiece(p)));
+    const usesShared = pieces.some(p => sharedKeys.has(p.key) && (p.kind === 'card' || p.kind === 'setting'));
 
     // Partial crossovers: people who stay home are named as background only (no card, saves tokens).
-    const people = w.cast.filter(c => !c.isSetting);
     const staying = [
-        ...(w.include.bot ? [] : people.map(c => c.name)),
+        ...(w.include.bot ? [] : w.cast.filter(c => !c.isSetting).map(c => c.name)),
         ...(w.include.user ? [] : [`${w.persona.name} (the user's character)`]),
     ];
 
     return [
         `=== WORLD ${n}: "${w.label}" ===`,
-        overview.length || w.setting ? `## World setting\n${[...overview, demote(w.setting)].filter(Boolean).join('\n\n')}` : '',
+        background.length || usesShared
+            ? `## World setting\n${[usesShared ? '(Same setting as under SHARED PROFILES.)' : '', ...background].filter(Boolean).join('\n\n')}`
+            : '',
         '## Appearing in this story',
-        w.include.bot ? castLines.join('\n\n') : '',
-        w.include.user ? personaHead : '',
-        w.include.user ? demote(w.persona.description) : '',
+        appearing.join('\n\n'),
         staying.length ? `## Not appearing (background only)\n${staying.join(', ')}` : '',
         w.summary ? `## Story so far (summary)\n${demote(w.summary.text)}` : '',
         w.recent ? `## Most recent scenes (chat log, oldest first)\n${w.recent}` : '',
@@ -183,29 +187,46 @@ function worldBlock(w, n) {
     ].filter(Boolean).join('\n\n');
 }
 
+/** Profiles used by two or more worlds, printed once. */
+function sharedBlock(worlds) {
+    const seen = new Map(); // key → { piece, count }
+    for (const w of worlds) {
+        for (const p of worldPieces(w)) {
+            if (!p.text) continue;
+            const hit = seen.get(p.key);
+            if (hit) hit.count++;
+            else seen.set(p.key, { piece: p, count: 1 });
+        }
+    }
+    const shared = [...seen.values()].filter(x => x.count > 1).map(x => x.piece);
+    const text = shared.length
+        ? [
+            '=== SHARED PROFILES ===',
+            'These base profiles are the same in more than one world. Each world still has its own separate version of these people, '
+                + "shaped by that world's story below.",
+            ...shared.map(printPiece),
+            '=== END OF SHARED PROFILES ===',
+        ].join('\n\n')
+        : '';
+    return { text, keys: new Set(shared.map(p => p.key)) };
+}
+
 /**
  * Crossover-specific text only. Language, length and style come from the user's preset (preset.js).
- * @returns {{ parts: { system: string, material: string, request: string }, worlds: object[], failed: object[] }}
+ * @returns {{ parts: { system: string, material: string, request: string }, worlds: object[], failed: object[],
+ *   sizes: { profile: string, chat: string, summary: string } }} sizes = the text behind each token estimate
  */
 export function buildPrompt(collected, topic, story) {
     const worlds = collected.filter(w => w.ok);
     const failed = collected.filter(w => !w.ok);
-    const shared = assignAliases(worlds);
-
-    const sameNote = shared.length
-        ? `Some people exist in more than one world (${shared.map(s => `"${s}"`).join(', ')}). `
-          + 'Each world\'s version is a different person with their own history, relationships and memories. '
-          + 'Never merge them, and let their differences show through actions and speech. They may react to meeting another version of themselves.'
-        : '';
-    const reader = readerLanguage();
+    const sameNames = assignAliases(worlds);
     const n = worlds.length;
 
     const system = [
         '[Crossover side story] Temporarily pause the ongoing RP and write a self-contained crossover side story.',
         `The characters below come from ${n} separate stories ("worlds"). In this side story their worlds collide and they meet.`,
-        sameNote,
         'Keep every character true to their own world: personality, speech style, relationships and what they know.',
-        'Characters only know what happened in their own world unless the episode shows them learning it.',
+        'Characters only know what happened in their own world unless the story shows them learning it.',
         'The user\'s characters are written as full characters in the story, consistent with their logs.',
         worlds.some(w => !w.include.bot || !w.include.user)
             ? 'Only the people listed under "Appearing in this story" take part. People listed as not appearing stay in their own world: '
@@ -213,40 +234,64 @@ export function buildPrompt(collected, topic, story) {
             : '',
         'This is a side story. Do not continue or change any world\'s canon, and do not resolve its open plotlines.',
         'Headings below are labels for you, possibly in another language. In the prose, write every name the way it is naturally written in the language you write in.',
-        'Never write world names, labels or tags in brackets next to a name, and do not use 「」 brackets.',
     ].filter(Boolean).join('\n');
 
+    const twins = sameNames.length ? [
+        '',
+        `Telling the versions apart (${sameNames.map(s => `"${s}"`).join(', ')} exist in more than one world):`,
+        '- Each version is a different person with their own history, relationships and memories. Never merge them.',
+        '- The reader must always know which version is acting or speaking from the prose alone. Do not rely on the name tags or on colour.',
+        '- Early on, give each version a natural handle that fits the scene: a visible difference, a title, or a nickname the characters themselves start using, and keep using it. '
+            + 'When both versions are present, never leave a bare shared name ambiguous.',
+        '- Never write world names, labels or numbers in brackets next to a name.',
+        '- Make their differences the fun: they compare notes, argue, envy or dislike what the other one has or has become.',
+    ] : [];
+
     const request = [
-        '=== EPISODE REQUEST ===',
+        '=== STORY REQUEST ===',
         `What the user wants to see: ${topic.trim() || 'Surprise the reader with a fun, natural reason for these worlds to meet.'}`,
+        '',
+        'Make it fun:',
+        '- The request above is the engine. Build every episode around a concrete situation that grows out of it, not around introducing people.',
+        '- The cast is a pool, not a checklist. Use whoever makes a scene work; anyone else can be absent, a brief cameo, or only mentioned. '
+            + 'Never give each character a turn, and never build the episodes around one featured character after another.',
+        '- Play the worlds against each other: clashing habits and common sense, different relationships with the same person, secrets one side knows, '
+            + 'jealousy, rivalry, misunderstandings, unlikely alliances, gossip, people ganging up.',
+        '- Let people from different worlds actually deal with each other inside a scene: talk over each other, take sides, scheme, tease, bargain. '
+            + 'Avoid scenes where each world just reacts in turn.',
+        '- Keep running gags and consequences alive across episodes, escalate, and end each episode on a punchline, a turn or a small cliffhanger.',
+        ...twins,
         '',
         'Structure:',
         story.episodesMin === story.episodesMax
             ? `- Write the story as narrative prose, structured into ${story.episodesMin} episodes.`
             : `- Write the story as narrative prose, structured into ${story.episodesMin} to ${story.episodesMax} episodes.`,
-        `- Each episode must be at least ${story.wordsPerEpisode} words.`,
-        '- The first episode must depict how the worlds collide and the people first meet.',
-        '- The later episodes may take place over hours, days or longer. Let the situation and the relationships between the worlds develop between episodes.',
-        '- Vary the situations, locations, conflicts and moods across episodes: daily life, comedy, trouble, tension, affection, disagreement and change where appropriate.',
-        '- Each episode must consist of multiple paragraphs. Something must happen and develop through actions, decisions, dialogue, complications and consequences; never a static explanation of the setting.',
+        `- Each episode must be at least ${story.wordsPerEpisode} words and consist of multiple paragraphs.`,
+        '- The first episode shows how the worlds collide. Do not spend it on explanations; drop the people straight into trouble.',
+        '- Later episodes may jump hours, days or longer, and should differ in place, mood and what is at stake.',
+        '- Something must happen and change in every episode through actions, decisions, dialogue, complications and consequences.',
         '',
         'Format:',
         '- Begin with an original overall title in exactly this format: # Story Title',
         '- Begin every episode exactly in this format: ###[ Episode 01 / Thematic Title💛 ] (change the number, the thematic title and the fitting emoji for each episode).',
         '- Separate every episode with a horizontal rule (---).',
+        '- Do not use 「」 brackets.',
         '- Output only the story. No explanations, notes, summaries, content warnings or code blocks.',
         '',
-        'Name tags (required, the reader never sees them):',
+        'Name tags (required; they are turned into a colour mark for the reader):',
         `- Wrap EVERY occurrence of a person's name in <wN></wN>, where N (1 to ${n}) is the number of the world that person comes from.`,
         '- This includes names inside dialogue, short forms and nicknames, and possessive or particle forms (tag only the name part).',
         '- When two versions of the same person are present, each occurrence gets the number of the version it refers to.',
         '- Tag people only. Never tag places, organisations, titles, species, items or other words, and never tag inside the story title or episode headings.',
         '- Example: <w1>Alice</w1> handed the key to <w2>Alice</w2>. "Thanks, <w1>Al</w1>," said <w2>Alice</w2>.',
-        reader
-            ? `After the episode, add a line "${NAME_MAP_MARKER}" and then one line per tagged person: "wN: <name as you wrote it> = <how that name is usually written in ${reader}>".`
-            : '',
-    ].filter(Boolean).join('\n');
+    ].join('\n');
 
-    const material = worlds.map((w, i) => worldBlock(w, i + 1)).join('\n\n');
-    return { parts: { system, material, request }, worlds, failed };
+    const shared = sharedBlock(worlds);
+    const material = [shared.text, ...worlds.map((w, i) => worldBlock(w, i + 1, shared.keys))].filter(Boolean).join('\n\n');
+    const sizes = {
+        profile: [shared.text, ...worlds.flatMap(w => worldPieces(w).filter(p => !shared.keys.has(p.key)).map(printPiece))].join('\n'),
+        chat: worlds.map(w => w.recent).join('\n'),
+        summary: worlds.map(w => w.summary?.text || '').join('\n'),
+    };
+    return { parts: { system, material, request }, worlds, failed, sizes };
 }

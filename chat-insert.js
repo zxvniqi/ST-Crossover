@@ -2,7 +2,7 @@
 // (translators, theme, regex all apply) but is left out of the prompt, so canon stays clean.
 
 import { ctx, log, EXT_NAME } from './util.js';
-import { applyHighlights, normalizeHl } from './highlight.js';
+import { applyHighlights, paintMarks, normalizeHl } from './highlight.js';
 
 const EXTRA_KEY = 'crossover_episode';
 
@@ -34,24 +34,10 @@ export async function insertIntoChat(episode) {
         },
     };
     c.chat.push(message);
-    c.addOneMessage(message);
+    c.addOneMessage(message, { scroll: false }); // the reader's place in the chat is left alone
     await c.saveChat();
-    const index = c.chat.length - 1;
     highlightChat();
-    scrollChatTo(index);
-    return index;
-}
-
-/**
- * Bring the start of a message into view by scrolling #chat only.
- * (scrollIntoView would also scroll the page itself on mobile, pushing the input bar and QR row away.)
- */
-function scrollChatTo(index) {
-    const chatEl = document.getElementById('chat');
-    const mes = chatEl?.querySelector(`.mes[mesid="${index}"]`);
-    if (!mes) return;
-    const top = chatEl.scrollTop + mes.getBoundingClientRect().top - chatEl.getBoundingClientRect().top;
-    chatEl.scrollTo({ top, behavior: 'smooth' });
+    return c.chat.length - 1;
 }
 
 let pending = 0;
@@ -90,7 +76,8 @@ export function highlightChat() {
             const body = document.querySelector(`#chat .mes[mesid="${i}"] .mes_text`);
             if (!body) return;
             try {
-                applyHighlights(body, hl);
+                if (hl.tagged) paintMarks(body, hl);
+                else applyHighlights(body, hl);
             } catch (err) {
                 log.debug('highlight failed', i, err);
             }

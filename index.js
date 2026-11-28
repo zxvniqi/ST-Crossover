@@ -8,6 +8,7 @@ import { openPrompt, openSettings } from './ui.js';
 import { runCrossover } from './runner.js';
 import { clearCache } from './sources.js';
 import { highlightChat, watchChat } from './chat-insert.js';
+import { registerTagHook } from './highlight.js';
 
 const QR_ID = 'rf_qr_button';
 const DRAWER_ID = 'rf_settings_drawer';
@@ -121,6 +122,7 @@ function init() {
         setDebug(settings.debug);
         keepPresent(document.getElementById('send_form'), QR_ID, addQrButton);
         addSettingsDrawer();
+        registerTagHook();
         watchChat();
         registerCommand();
         registerDebug();

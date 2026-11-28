@@ -1,14 +1,17 @@
 // Name highlighting ("형광펜"): one colour per world.
-// The model wraps every character name in <wN>…</wN> while writing, so only real names are marked
-// (no guessing from lorebooks or summaries). The tags are removed before the message is saved;
-// what is kept is { name → world }, plus the per-occurrence order when one spelling is used in two worlds.
+// The model wraps every character name in <wN>…</wN> while writing, and the tags stay in the message
+// text, so they survive translation and editing. A message-format hook turns them into <mark data-xo="N">
+// when the message is drawn (ST would otherwise strip the unknown tags); no user regex is involved.
 
+import { ctx } from './util.js';
 import { h } from './dom.js';
 
 const MIN_NAME_LENGTH = 2; // a one-letter name would also match inside other words
 export const WORLD_COLORS = ['#f6c344', '#7ec8e3', '#f28fad'];
-const TAG = /<w(\d+)>([\s\S]*?)<\/w\1>/gi;
+const TAG = /<w(\d+)>([^<\n]*?)<\/w\1>/gi;
 const STRAY_TAG = /<\/?w\d+>/gi;
+// As the hook sees them: raw, or entity-encoded when ST's "encode tags" option is on.
+const TAG_IN_HTML = /(?:<|&lt;)w(\d+)(?:>|&gt;)([^<\n]*?)(?:<|&lt;)\/w\1(?:>|&gt;)/gi;
 
 export function worldColor(world, index) {
     return world?.color || WORLD_COLORS[index % WORLD_COLORS.length];
@@ -20,85 +23,101 @@ export function hexToRgba(hex, alpha) {
     return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
-/**
- * Turn the model output into clean text + highlight data.
- * @param {string} raw model output with <wN> tags and an optional name map after `marker`
- * @param {{ label: string, color: string }[]} worlds in prompt order (world N = worlds[N-1])
- * @returns {{ text: string, hl: { worlds: {label: string, color: string}[], names: Record<string, number|number[]> } }}
- */
-export function parseEpisode(raw, worlds, marker) {
-    let body = String(raw ?? '');
-    const extra = new Map(); // reader-language spelling → world index
-    const at = body.lastIndexOf(marker);
-    if (at >= 0) {
-        for (const line of body.slice(at + marker.length).split('\n')) {
-            const m = line.match(/^\s*[-*]?\s*w?(\d+)\s*[:：]\s*(.+?)\s*=\s*(.+?)\s*$/i);
-            if (!m) continue;
-            const idx = Number(m[1]) - 1;
-            if (idx < 0 || idx >= worlds.length) continue;
-            for (const spelling of m[3].split(/[,，、]/).map(s => s.trim()).filter(Boolean)) {
-                extra.set(spelling, extra.has(spelling) && extra.get(spelling) !== idx ? -1 : idx);
-            }
-        }
-        body = body.slice(0, at);
-    }
-
-    // Strip the tags while remembering where each tagged name ends up in the clean text.
-    let text = '';
-    let last = 0;
-    const tagged = []; // { pos, name, idx }
-    for (const m of body.matchAll(TAG)) {
-        text += body.slice(last, m.index).replace(STRAY_TAG, '');
-        const idx = Number(m[1]) - 1;
-        const name = m[2].trim();
-        if (name && idx >= 0 && idx < worlds.length) tagged.push({ pos: text.length + m[2].indexOf(name), name, idx });
-        text += m[2];
-        last = m.index + m[0].length;
-    }
-    text += body.slice(last).replace(STRAY_TAG, '');
-    const lead = text.length - text.trimStart().length;
-    text = text.trim();
-    tagged.forEach(t => { t.pos -= lead; });
-
-    const worldsOf = new Map(); // name → set of world indexes it was tagged with
-    tagged.forEach(t => (worldsOf.get(t.name) || worldsOf.set(t.name, new Set()).get(t.name)).add(t.idx));
-
-    const names = {};
-    for (const [name, set] of worldsOf) if (set.size === 1) names[name] = [...set][0];
-
-    // A spelling used by two worlds is coloured per occurrence. Occurrences the model forgot to tag
-    // take the world of the nearest tagged one, so a few missing tags no longer blank the whole name.
-    const ambiguous = [...worldsOf].filter(([, set]) => set.size > 1).map(([name]) => name);
-    if (ambiguous.length) {
-        const all = [...worldsOf.keys()].sort((a, b) => b.length - a.length); // longest first, like the renderer
-        const scan = new RegExp(all.map(escapeRegex).join('|'), 'g');
-        const at = new Map(tagged.map(t => [`${t.pos}|${t.name}`, t.idx]));
-        const seqs = new Map(ambiguous.map(n => [n, []]));
-        for (const m of text.matchAll(scan)) {
-            if (seqs.has(m[0])) seqs.get(m[0]).push(at.has(`${m.index}|${m[0]}`) ? at.get(`${m.index}|${m[0]}`) : null);
-        }
-        for (const [name, seq] of seqs) {
-            let known = seq.find(v => v !== null);
-            names[name] = seq.map(v => (v === null ? known : (known = v)));
-        }
-    }
-    for (const [spelling, idx] of extra) {
-        if (idx >= 0 && !Object.hasOwn(names, spelling)) names[spelling] = idx;
-    }
-    return { text, hl: { worlds: worlds.map(w => ({ label: w.label, color: w.color })), names } };
+function escapeRegex(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Messages saved by 0.2.x stored `marks: [{ world, color, names }]`; read them the new way. */
+let hooked = false;
+
+/** Whether tags can stay in the message text (the draw-time hook is in place). */
+export function canKeepTags() {
+    return hooked;
+}
+
+/** Draw-time hook: <wN>name</wN> → <mark data-xo="N">name</mark>. Not available on older ST builds. */
+export function registerTagHook() {
+    const formatter = ctx().messageFormatter;
+    if (hooked || typeof formatter?.addHook !== 'function') return;
+    hooked = true;
+    formatter.addHook(
+        mes => (typeof mes === 'string' ? mes.replace(TAG_IN_HTML, '<mark data-xo="$1">$2</mark>') : mes),
+        { stage: formatter.stage.AFTER_MARKDOWN, order: formatter.order.LATE },
+    );
+    return true;
+}
+
+/**
+ * Clean up the model output, keeping the tags.
+ * - tags with a world number that does not exist are removed (text kept)
+ * - names the model tagged somewhere but left bare elsewhere get tagged too:
+ *   with their only world, or for a name used by two worlds, the world of the nearest earlier tag
+ * @param {string} raw
+ * @param {{ label: string, color: string }[]} worlds in prompt order (world N = worlds[N-1])
+ * @param {boolean} keepTags false on ST builds without format hooks: tags are stripped, names matched at draw time
+ * @returns {{ text: string, hl: object }}
+ */
+export function parseEpisode(raw, worlds, keepTags = true) {
+    const valid = n => Number(n) >= 1 && Number(n) <= worlds.length;
+    const body = String(raw ?? '');
+
+    const worldsOf = new Map(); // name → world numbers in order of first use
+    for (const m of body.matchAll(TAG)) {
+        const name = m[2].trim();
+        if (!valid(m[1]) || name.length < MIN_NAME_LENGTH) continue;
+        if (!worldsOf.has(name)) worldsOf.set(name, []);
+        if (!worldsOf.get(name).includes(Number(m[1]))) worldsOf.get(name).push(Number(m[1]));
+    }
+    const hlWorlds = worlds.map(w => ({ label: w.label, color: w.color }));
+
+    if (!keepTags) {
+        const names = {};
+        for (const [name, list] of worldsOf) if (list.length === 1) names[name] = list[0] - 1;
+        return { text: body.replace(TAG, '$2').replace(STRAY_TAG, '').trim(), hl: { worlds: hlWorlds, names } };
+    }
+
+    const names = [...worldsOf.keys()].sort((a, b) => b.length - a.length); // longest first
+    const bare = `|(${names.length ? names.map(escapeRegex).join('|') : '(?!)'})`; // (?!) never matches
+    const scan = new RegExp(`<w(\\d+)>([^<\\n]*?)<\\/w\\1>|<\\/?w\\d+>${bare}`, 'gi');
+    const lastWorld = new Map();
+    const isLetter = ch => !!ch && /[A-Za-z0-9]/.test(ch);
+
+    const text = body.replace(scan, (all, n, inner, name, offset) => {
+        if (n !== undefined) { // a complete tag
+            if (!valid(n)) return inner;
+            lastWorld.set(inner.trim(), Number(n));
+            return `<w${Number(n)}>${inner}</w${Number(n)}>`;
+        }
+        if (name === undefined) return ''; // a stray opening/closing tag
+        // A bare name: leave headings alone, and do not cut Latin names out of longer words.
+        const lineStart = body.lastIndexOf('\n', offset - 1) + 1;
+        if (body[lineStart] === '#') return all;
+        if (isLetter(name[0]) && isLetter(body[offset - 1])) return all;
+        if (isLetter(name[name.length - 1]) && isLetter(body[offset + name.length])) return all;
+        const key = [...worldsOf.keys()].find(k => k.toLowerCase() === name.toLowerCase());
+        const world = lastWorld.get(key) ?? worldsOf.get(key)?.[0];
+        return world ? `<w${world}>${name}</w${world}>` : all;
+    }).trim();
+
+    return { text, hl: { worlds: hlWorlds, tagged: true } };
+}
+
+/** Colour and label the marks the hook produced inside one drawn message. */
+export function paintMarks(root, hl) {
+    for (const mark of root.querySelectorAll('mark[data-xo]')) {
+        const world = hl.worlds?.[Number(mark.dataset.xo) - 1];
+        if (!world) continue;
+        mark.style.setProperty('--xo-hl', hexToRgba(world.color, 0.55));
+        mark.title = world.label;
+    }
+}
+
+/** Messages saved by 0.2.x stored `marks: [{ world, color, names }]`; read them as name lists. */
 export function normalizeHl(data) {
     if (data?.hl) return data.hl;
     if (!Array.isArray(data?.marks)) return null;
     const names = {};
     data.marks.forEach((m, i) => (m.names || []).forEach(n => { names[n] = i; }));
     return { worlds: data.marks.map(m => ({ label: m.world, color: m.color })), names };
-}
-
-function escapeRegex(s) {
-    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 // Characters translators and models swap freely: full/half-width brackets and middle dots.
@@ -110,9 +129,9 @@ function loosePattern(name) {
 }
 
 /**
- * Wrap the tagged names in <mark> inside already-rendered content (text nodes only).
- * A spelling used by two worlds is coloured per occurrence when the count still matches
- * the original (untranslated) text, and left plain otherwise.
+ * Older messages (saved without tags) and ST builds without hooks: wrap the stored names in <mark>
+ * inside already-drawn content (text nodes only). A spelling used by two worlds is coloured per
+ * occurrence when the count still matches the original text, and left plain otherwise.
  */
 export function applyHighlights(root, hl) {
     if (!hl?.names) return;

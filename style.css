@@ -196,7 +196,16 @@ dialog.popup .rf-popup-tools { position: absolute; top: 8px; right: 8px; display
 dialog.popup .rf-popup-tools .menu_button { margin: 0; }
 dialog.popup .rf-popup-chosen { margin-top: 6px; font-size: 0.85em; opacity: 0.7; text-align: left; }
 
+.rf-tokens { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 12.5px; color: var(--rf-muted); min-height: 1.3em; }
+.rf-tokens b { color: var(--rf-text); }
+
+/* default colours for name tags; crossover messages override --xo-hl with their own world colours */
+#chat .mes_text mark[data-xo="1"] { --xo-hl: rgba(246, 195, 68, 0.55); }
+#chat .mes_text mark[data-xo="2"] { --xo-hl: rgba(126, 200, 227, 0.55); }
+#chat .mes_text mark[data-xo="3"] { --xo-hl: rgba(242, 143, 173, 0.55); }
+
 /* name highlights inside chat messages (only on crossover messages) */
+#chat .mes_text mark[data-xo],
 #chat .mes_text mark.xo-hl {
     color: inherit;
     background: linear-gradient(transparent 50%, var(--xo-hl) 50%, var(--xo-hl) 92%, transparent 92%);
